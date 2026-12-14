@@ -336,6 +336,8 @@ html, body {
 .tm-tsp-sum p { margin: 8px 0; font-size: 14px; }
 .tm-tsp-tbl { max-width: 640px; }
 .tm-tsp-note { margin-top: 8px; }
+.tm-tsp-warn { margin: 6px 0 0; padding: 8px 10px; background: #fff4e0; border-left: 3px solid #e08a00; font-size: 13.5px; color: #4a3200; }
+.tm-cur-facts dt.tm-caution, .tm-cur-facts dd.tm-caution { color: #8a4b00; }
 .tm-units-group select {
   padding: 6px 9px;
   border: 1px solid var(--baseline);

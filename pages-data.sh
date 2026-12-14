@@ -66,9 +66,25 @@ for tid, cells in keep.items():
         if len(x.get("lat", [])) == n:
             xtiles["x" + tid[1:]] = dict((k, [v[i] for i in idx] if isinstance(v, list) and len(v) == n else v)
                                          for k, v in x.items())
+# the currents: the nearest current cell for each location (14 Dec 26)
+ctiles, cmf = {}, None
+cs = BP.CurStore(os.path.join(data, "cur"))
+if cs.mf:
+    ckeep = {}
+    for loc in BP.all_locations(store, BP.load_assets(data)):
+        nb = cs.nearest(loc[1], loc[2])
+        if nb:
+            ckeep.setdefault(nb[0], set()).add(nb[1])
+    for cid, cells in ckeep.items():
+        t = cs.tiles[cid]
+        n = len(t["lat"])
+        idx = sorted(cells)
+        ctiles[cid] = dict((k, [v[i] for i in idx] if isinstance(v, list) and len(v) == n else v) for k, v in t.items())
+    cmf = dict(cs.mf)
+    cmf.pop("tiles", None)
 mf = dict(store.mf)
 mf.pop("tiles", None)
-body = json.dumps({"manifest": mf, "tiles": tiles, "xtiles": xtiles})
+body = json.dumps({"manifest": mf, "tiles": tiles, "xtiles": xtiles, "cur_manifest": cmf, "ctiles": ctiles})
 tmp = out + ".tmp"
 with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
     z.writestr("seastate_location_data.json", body)
@@ -76,8 +92,8 @@ with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         z.write(os.path.join(data, "assets.json"), "assets.json")
 os.chmod(tmp, 0o644)
 os.replace(tmp, out)
-print("%d locations, %d tiles (%d with extremes), %d cells, %.1f MB" % (len(BP.all_locations(store, BP.load_assets(data))), len(tiles), len(xtiles),
-      sum(len(t["lat"]) for t in tiles.values()), os.path.getsize(out) / 1e6))
+print("%d locations, %d tiles (%d with extremes, %d current tiles), %d cells, %.1f MB" % (len(BP.all_locations(store, BP.load_assets(data))), len(tiles), len(xtiles),
+      len(ctiles), sum(len(t["lat"]) for t in tiles.values()), os.path.getsize(out) / 1e6))
 PY
 ok=$?
 rm -rf "$WORK"

@@ -70,7 +70,7 @@ DISCLAIMER = ("These are long term climatological statistics and not a forecast.
               "tropical cyclone conditions. The data is free for everyone to use, but it is not warranted by "
               "Thrust Maritime: use it at your own risk.")
 TERMS = ("Free to use for planning purposes. "
-         "Automated bulk extraction of the tool's data tiles is not permitted; the underlying "
+         "Automated bulk extraction of the tool's data tiles is not permitted. The underlying "
          "open datasets are available from the original providers credited below and on the "
          "How it works page.")
 
@@ -374,6 +374,85 @@ def fmt_latlon(lat, lon):
 
 
 # ---------------------------------------------------------------- tiles
+
+class CurStore(object):
+    """The currents tiles behind data.js curAt (web/data/cur/, written by
+    build_currents_cmems.py): the tidal stream summary and the background
+    current by month at the nearest cell within the manifest's snap
+    distance. Optional: absent folder = no current section (14 Dec 26)."""
+
+    def __init__(self, cur_dir):
+        self.dir = cur_dir
+        self.mf = None
+        self.tiles = {}
+        p = os.path.join(cur_dir, "manifest.json")
+        if os.path.exists(p):
+            mf = json.load(io.open(p, encoding="utf-8"))
+            if mf.get("format") == 1:
+                self.mf = mf
+
+    def tile(self, tid):
+        if tid not in self.tiles:
+            p = os.path.join(self.dir, tid + ".json")
+            self.tiles[tid] = json.load(io.open(p, encoding="utf-8")) if (tid in self.mf["tiles"] and os.path.exists(p)) else None
+        return self.tiles[tid]
+
+    def nearest(self, lat, lon):
+        """(tid, idx, km) of the nearest cell, or None"""
+        if not self.mf:
+            return None
+        T = self.mf["tile_deg"]
+        best = None
+        seen = set()
+        for dla in (-1, 0, 1):
+            for dlo in (-1, 0, 1):
+                la = max(-89.9, min(89.9, lat + dla * T * 0.6))
+                lo = wrap_lon(lon + dlo * T * 0.6)
+                tid = "c_%d_%d" % (int(math.floor((la + 90) / T) * T - 90), int(math.floor((lo + 180) / T) * T - 180))
+                if tid in seen:
+                    continue
+                seen.add(tid)
+                t = self.tile(tid)
+                if not t:
+                    continue
+                for i in range(len(t["lat"])):
+                    km = haversine_km(lat, wrap_lon(lon), t["lat"][i], t["lon"][i])
+                    if best is None or km < best[2]:
+                        best = (tid, i, km)
+        if best is None or best[2] > (self.mf.get("max_snap_km") or 120):
+            return None
+        return best
+
+    def at(self, lat, lon):
+        nb = self.nearest(lat, lon)
+        if not nb:
+            return None
+        t, i = self.tiles[nb[0]], nb[1]
+
+        def one(k, div=1.0):
+            if k not in t:
+                return None
+            v = t[k][i]
+            return None if v < 0 else v / div
+
+        def arr(k):
+            if k not in t:
+                return None
+            return [None if v < 0 else v / 100.0 for v in t[k][i]]
+        out = {"km": round(nb[2]), "tide": None, "bg": None}
+        if "ts" in t and one("ts") is not None:
+            s25, s50 = one("s25"), one("s50")
+            out["tide"] = {"spring": one("ts", 100), "neap": one("tn", 100), "form": one("tf", 100),
+                           "bearing": one("tb"), "slack25": None if s25 is not None and s25 >= 999 else s25,
+                           "slack50": None if s50 is not None and s50 >= 999 else s50, "perDay": one("ns", 10)}
+        if "s5" in t and any(v is not None for v in arr("s5")):
+            out["bg"] = {"surfP50": arr("s5"), "surfP90": arr("s9"), "botP50": arr("b5"), "botP90": arr("b9"),
+                         "botDepth": one("bd")}
+        return out if (out["tide"] or out["bg"]) else None
+
+
+CUR = None   # set in main() when the currents tiles are there
+
 
 class TileStore(object):
     """The wave tiles behind data.js TileProvider, read from disk."""
@@ -942,6 +1021,7 @@ def compute(loc, store, assets):
 
     near = nearest_named_asset(assets, data["cell"]["lat"], data["cell"]["lon"], ASSET_MAX_KM) if assets else None
     xe = store.extremes(best)
+    cur = CUR.at(lat, lon) if CUR else None
 
     return {
         "name": name, "lat": lat, "lon": lon, "region": region, "slug": slug,
@@ -949,7 +1029,7 @@ def compute(loc, store, assets):
         "monthly": monthly, "cols": cols, "year_pct": year_pct, "head": head,
         "year_mean": day_weighted_mean(data["mean"], year["usedMonths"]),
         "rough": rough, "calm": calm, "means": data["mean"], "missing": missing,
-        "wind": wind, "windows": windows, "near": near, "xe": xe,
+        "wind": wind, "windows": windows, "near": near, "xe": xe, "cur": cur,
     }, None
 
 
@@ -998,6 +1078,8 @@ def lead_paragraph(r):
         parts.append("%s is at %s." % (r["name"], fmt_latlon(r["lat"], r["lon"])))
     else:
         parts.append("%s lies %s at %s." % (r["name"], where, fmt_latlon(r["lat"], r["lon"])))
+    if r["year_mean"] is not None:
+        parts.append("This page sets out its wave climate: wave statistics by month from the hindcast record. The average significant wave height over the year is %.1f m." % r["year_mean"])
     span = "across the whole year" if not r["missing"] else "across the months with data"
     if r["head"] * 0.3044 < 0.05:
         days = "less than a day a month on average"
@@ -1009,15 +1091,18 @@ def lead_paragraph(r):
         rm, cm = r["rough"], r["calm"]
         rp = r["monthly"][rm]["pct"].get(HEADLINE_HS)
         cp = r["monthly"][cm]["pct"].get(HEADLINE_HS)
-        parts.append("The roughest month is %s, with a mean significant wave height of %.1f m and seas above %g m %s of the time; the calmest is %s, with a mean of %.1f m and %s of the time above %g m."
+        parts.append("The roughest month is %s, with a mean significant wave height of %.1f m and seas above %g m %s of the time. The calmest is %s, with a mean of %.1f m and %s of the time above %g m."
                      % (MONTH_NAMES[rm], r["means"][rm], HEADLINE_HS, pct_words(rp),
                         MONTH_NAMES[cm], r["means"][cm], pct_words(cp), HEADLINE_HS))
     if 4 in r["cols"] and r["year_pct"].get(4) is not None:
         parts.append("Waves above 4 m occur %s of the time." % pct_words(r["year_pct"][4]))
     if xe_ok(r):
         parts.append("The 100-year significant wave height is about %.1f m." % r["xe"]["rv"]["hs100"])
+    cl = cur_lead(r)
+    if cl:
+        parts.append(cl)
     if r["missing"]:
-        parts.append("The source holds no wave statistics for %s at this cell, which usually means sea ice; the annual figures on this page cover the remaining months only."
+        parts.append("The source holds no wave statistics for %s at this cell, which usually means sea ice. The annual figures on this page cover the remaining months only."
                      % month_range_words(r["missing"]))
     return " ".join(parts)
 
@@ -1062,6 +1147,80 @@ def xe_ok(r):
     return bool(r.get("xe") and r["xe"].get("ok"))
 
 
+def spd(ms):
+    """m/s with knots, the site's default display"""
+    return "%s m/s (%.1f kn)" % (("%.2f" % ms).rstrip("0").rstrip(".") if ms < 10 else "%.1f" % ms, ms * 1.94384)
+
+
+def compass8(deg):
+    return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][int(round((deg % 360) / 45.0)) % 8]
+
+
+def cur_lead(r):
+    """one sentence for the lead paragraph, or None"""
+    c = r.get("cur")
+    t = c and c.get("tide")
+    if not t or t["spring"] is None:
+        return None
+    sS = t["spring"] * 8 / 7
+    if sS < 0.25:
+        return "Tidal streams are weak here, under %s even at springs." % spd(0.25)
+    return "Tidal streams reach about %s at the surface at springs." % spd(sS)
+
+
+def cur_html(r):
+    """Tidal streams and currents: the same figures as the explorer's current
+    and tide panel (8/7 of the depth-mean tidal stream for the surface,
+    DNV-RP-C205 4.1.4.1 with the 1/7 exponent of 4.1.4.3)."""
+    c = r.get("cur")
+    if not c:
+        return ""
+    out = ["<h2>Tidal streams and currents</h2>"]
+    t, b = c.get("tide"), c.get("bg")
+    facts = []
+    if t and t["spring"] is not None:
+        sS = t["spring"] * 8 / 7
+        sN = t["neap"] * 8 / 7 if t["neap"] is not None else None
+        p = "At the surface the tidal stream peaks at about %s at springs" % spd(sS)
+        p += (" and %s at neaps." % spd(sN)) if sN is not None else "."
+        if t.get("bearing") is not None and sS > 0.1:
+            b1 = int(round(t["bearing"])) % 180
+            p += " It runs %s and %s (%03d / %03d degrees true)." % (compass8(b1), compass8(b1 + 180), b1, b1 + 180)
+        f = t.get("form")
+        if f is not None:
+            p += " " + ("The tide is semidiurnal, peaking about every 6.2 hours." if f < 0.25 else
+                        "The tide is mixed, mainly semidiurnal." if f <= 1.5 else
+                        "The tide is mixed, mainly diurnal: one strong and one weak peak most days." if f <= 3 else
+                        "The tide is diurnal, peaking about every 12.4 hours.")
+        if sS > 0.5:
+            if t.get("slack50") == 0:
+                p += " The stream turns without stopping, so there is no true slack water."
+            elif sN is not None and sN > 0.5 and t.get("slack50"):
+                p += " Around each turn of the tide it stays below %s for about %d minutes." % (spd(0.5), round(t["slack50"]))
+        out.append('<p class="tm-basis">%s</p>' % esc(p))
+    if b and b.get("surfP90"):
+        cells, heads = [], []
+        for m in range(12):
+            heads.append("<th>%s</th>" % MONTH_NAMES[m][:3])
+            v = b["surfP90"][m]
+            cells.append("<td>%s</td>" % ("n/a" if v is None else "%.2f" % v))
+        out.append('<p class="tm-basis">Background current (wind and ocean circulation, without the tide) at the surface, '
+                   'by month, m/s.</p>')
+        out.append('<div class="tm-table-wrap"><table><thead><tr><th></th>%s</tr></thead><tbody><tr><td>Top 10%%</td>%s</tr>'
+                   % ("".join(heads), "".join(cells)) +
+                   ("<tr><td>Typical</td>%s</tr>" % "".join("<td>%s</td>" % ("n/a" if v is None else "%.2f" % v) for v in b["surfP50"])
+                    if b.get("surfP50") else "") + "</tbody></table></div>")
+    loc_param = "loc=%.2f,%.2f" % (r["lat"], r["lon"])
+    out.append('<p class="tm-basis"><a href="../index.html#%s&amp;sh=tide">Tidal stream predictions for any date at this '
+               'location</a>: speed and direction through the day, slack and peak times, and hours below your current '
+               'limit. See also the guide to <a href="../learn/tidal-streams-currents.html">tidal streams and currents</a>.</p>'
+               % esc(loc_param))
+    out.append('<p class="tm-basis">Tidal figures come from the Copernicus Marine global tide model (about 9 km grid), the '
+               'background current from the GLORYS12 reanalysis. Close to narrow entrances and channels the stream can be '
+               'much stronger than the model shows. Planning use only, not for navigation.</p>')
+    return "\n".join(out)
+
+
 def extremes_html(r):
     x = r.get("xe")
     if not x:
@@ -1074,11 +1233,11 @@ def extremes_html(r):
     def rng(T):
         se = v.get("se%d" % T)
         if se is None:
-            return "&ndash;"
+            return "n/a"
         return "%.1f to %.1f" % (max(0, v["hs%d" % T] - 1.645 * se), v["hs%d" % T] + 1.645 * se)
     rows = []
     if v.get("hs1") is not None:
-        rows.append("<tr><td>1 year</td><td>%.1f</td><td>&ndash;</td></tr>" % v["hs1"])
+        rows.append("<tr><td>1 year</td><td>%.1f</td><td>n/a</td></tr>" % v["hs1"])
     for T in (10, 50, 100):
         rows.append("<tr><td>%d years</td><td>%.1f</td><td>%s</td></tr>" % (T, v["hs%d" % T], rng(T)))
     table = ('<div class="tm-table-wrap"><table>\n<thead><tr><th>Return period</th><th>H<sub>s</sub> (m)</th>'
@@ -1103,14 +1262,14 @@ def extremes_html(r):
         lines.append("100-year H<sub>s</sub> by season: " + ", ".join("%s %.1f m" % (n, h) for n, h in ss) + ".")
     sw = x.get("swell")
     if sw:
-        lines.append("Swell: mean %.1f m%s; swell above 1 m %s of the time, %s with a mean period of %g s or more."
+        lines.append("Swell: mean %.1f m%s. Swell is above 1 m %s of the time, and %s of the time with a mean period of %g s or more."
                      % (sw["mean"], (", wind sea %.1f m" % sw["wind"]) if sw["wind"] is not None else "",
                         esc(fmt_pct(sw["over1"])), esc(fmt_pct(sw["over1long"])), sw["long"]))
-    note = ("Gumbel fit to the yearly maxima (DNV-RP-C205 3.6.2.4); the 90%% range is the sampling error of the fit. "
+    note = ("Gumbel fit to the yearly maxima (DNV-RP-C205 3.6.2.4). The 90%% range is the sampling error of the fit. "
             "The hindcast smooths out the peaks of tropical cyclones and the most intense storms, so values there are "
-            "likely low. Statistics for planning, not design values.")
+            "likely low. These are statistics for planning. They are not design values.")
     if v.get("alt100") is not None and abs(v["alt100"] - v["hs100"]) > 0.15 * v["hs100"]:
-        note += (" A second method (Weibull on all sea states) gives %.1f m here; the two disagree, so treat these "
+        note += (" A second method (Weibull on all sea states) gives %.1f m here. The two disagree, so treat these "
                  "values with caution." % v["alt100"])
     return "\n".join(["<h2>Extreme waves and swell</h2>", table] +
                      ['<p class="tm-basis">%s</p>' % l for l in lines] +
@@ -1230,7 +1389,7 @@ def page_shell(title, description, canonical, jsonld, body):
             "<meta property=\"og:type\" content=\"article\">\n<meta property=\"og:site_name\" content=\"%s\">\n"
             "<meta property=\"og:title\" content=\"%s\">\n<meta property=\"og:description\" content=\"%s\">\n"
             "<meta property=\"og:url\" content=\"%s\">\n"
-            "<link rel=\"icon\" href=\"%s\">\n<style>%s</style>\n%s\n</head>\n<body>\n<div class=\"tm-page\">\n%s\n</div>\n%s</body>\n</html>\n"
+            "<link rel=\"icon\" href=\"%s\">\n<style>%s</style>\n%s\n</head>\n<body>\n<script src=\"../tmnav.js\"></script>\n<div class=\"tm-page\">\n%s\n</div>\n%s</body>\n</html>\n"
             % (GENERATED_NOTE, esc(title), esc(description), esc(canonical), esc(COMPANY), esc(title),
                esc(description), esc(canonical), FAVICON, CSS, ld, body, hit_tag()))
 
@@ -1264,8 +1423,8 @@ def footer_html(mf, extra_attr=None):
 
 
 def location_page(r, mf, base_url, date, cta_html, cta_url):
-    title = ("%s: wave height, swell and 100-year sea state" % r["name"]) if xe_ok(r) \
-        else "Sea state at %s: wave height exceedance by month" % r["name"]
+    title = ("%s wave climate: wave height statistics, swell and 100-year Hs" % r["name"]) if xe_ok(r) \
+        else "%s wave climate: wave height statistics by month" % r["name"]
     src = (mf.get("source_label") or mf.get("source") or "").replace(" + ", " and ")
     canonical = "%slocations/%s.html" % (base_url, r["slug"])
     description = ("Metocean statistics: monthly and annual percentage of time significant wave height exceeds %s m at %s, with mean wave height by month%s, from %s, %s. Free, from %s."
@@ -1274,9 +1433,9 @@ def location_page(r, mf, base_url, date, cta_html, cta_url):
                       ", wind and weather windows" if (r["wind"] or r["windows"]) else "", src, mf.get("period"), COMPANY))
     if xe_ok(r):
         xv = r["xe"]
-        description = ("%s metocean data: 100-year significant wave height about %.1f m%s, wave height by month, "
-                       "swell and weather windows. Free, from %s."
-                       % (r["name"], xv["rv"]["hs100"],
+        description = ("%s wave climate and metocean data: average wave height %s, 100-year significant wave height about %.1f m%s, "
+                       "wave height statistics by month, swell and weather windows. Free, from %s."
+                       % (r["name"], ("%.1f m" % r["year_mean"]) if r["year_mean"] is not None else "by month", xv["rv"]["hs100"],
                           (", biggest storm %.1f m (%s)" % (xv["big"], xv["when"])) if xv.get("when") else "",
                           COMPANY))
     loc_param = "loc=%.2f,%.2f" % (r["lat"], r["lon"])
@@ -1314,7 +1473,8 @@ def location_page(r, mf, base_url, date, cta_html, cta_url):
         "name": title,
         "description": description,
         "url": canonical,
-        "keywords": ["significant wave height", "wave height exceedance", "metocean statistics",
+        "keywords": ["wave climate", "wave statistics", "average wave height", "significant wave height",
+                     "wave height exceedance", "metocean statistics",
                      "weather windows", r["name"], r["region"]],
         "spatialCoverage": {"@type": "Place", "name": "%s, %s" % (r["name"], r["region"]),
                             "geo": {"@type": "GeoCoordinates", "latitude": r["lat"], "longitude": r["lon"]}},
@@ -1347,13 +1507,16 @@ def location_page(r, mf, base_url, date, cta_html, cta_url):
         "<h1>%s</h1>" % esc(title),
         '<p class="tm-lead">%s</p>' % esc(lead_paragraph(r)),
         '<p><a class="tm-open" href="../index.html#%s">Open this location in the explorer</a></p>' % esc(loc_param),
-        "<h2>Wave height by month</h2>",
+        "<h2>Average and exceedance wave height by month</h2>",
         '<p class="tm-basis">Mean significant wave height and the percentage of time the significant wave height is above each level, by calendar month. The last row combines the months weighted by their length in days.</p>',
         table,
         "\n".join(lines),
         extremes_html(r),
+        cur_html(r),
         '<p class="tm-basis">Guides: <a href="../learn/significant-wave-height.html">significant wave height</a>, '
-        '<a href="../learn/wave-period-tp-tz.html">Tp and Tz</a>, <a href="../learn/weather-windows.html">weather windows</a>. '
+        '<a href="../learn/wave-period-tp-tz.html">Tp and Tz</a>, <a href="../learn/weather-windows.html">weather windows</a>, '
+        '<a href="../learn/wave-climate-metocean-data.html">wave climate and metocean data</a>, '
+        '<a href="../learn/tidal-streams-currents.html">tidal streams and currents</a>. '
         'Region: <a href="../regions/%s.html">%s</a>.</p>' % (esc(slugify(r["region"])), esc(r["region"])),
         "<h2>Data basis</h2>",
         '<p class="tm-basis">%s</p>' % esc(basis_line(r, mf)),
@@ -1422,23 +1585,27 @@ def index_page(results, mf, base_url, date, cta_html, cta_url):
 def region_page(region, rs, mf, base_url, date, cta_html, cta_url):
     slug = slugify(region)
     phrase = REGION_PHRASE.get(region, "in " + region)
-    title = "%s wave height and sea state: %d offshore locations" % (region, len(rs))
+    title = "%s wave climate and wave height statistics (%d locations)" % (region, len(rs))
     canonical = "%sregions/%s.html" % (base_url, slug)
     xs = [r for r in rs if xe_ok(r)]
-    description = ("Wave height, swell and 100-year sea state %s: %d offshore fields and passages compared, from the "
+    description = ("Wave climate %s: average wave height, wave statistics and 100-year sea state at %d offshore fields and passages, from the "
                    "WAVERYS hindcast. Free, from %s." % (phrase, len(rs), COMPANY))
     rows = []
+    any_cur = any(((r.get("cur") or {}).get("tide") or {}).get("spring") is not None for r in rs)
     for r in sorted(rs, key=lambda r: r["name"].lower()):
         x = r["xe"]["rv"] if xe_ok(r) else None
-        rows.append("<tr><td><a href=\"../locations/%s.html\">%s</a></td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+        ct = (r.get("cur") or {}).get("tide") or {}
+        tk = ("%.1f" % (ct["spring"] * 8 / 7 * 1.94384)) if ct.get("spring") is not None else "n/a"
+        rows.append("<tr><td><a href=\"../locations/%s.html\">%s</a></td><td>%s</td><td>%s</td><td>%s</td>%s</tr>" % (
             esc(r["slug"]), esc(r["name"]),
-            ("%.1f" % r["year_mean"]) if r["year_mean"] is not None else "&ndash;",
-            esc(fmt_pct(r["head"])), ("%.1f" % x["hs100"]) if x else "&ndash;"))
+            ("%.1f" % r["year_mean"]) if r["year_mean"] is not None else "n/a",
+            esc(fmt_pct(r["head"])), ("%.1f" % x["hs100"]) if x else "n/a",
+            ("<td>%s</td>" % tk) if any_cur else ""))
     table = ('<div class="tm-table-wrap"><table>\n<thead><tr><th>Location</th><th>Mean H<sub>s</sub> (m)</th>'
-             '<th>%% of time above %g m</th><th>100-year H<sub>s</sub> (m)</th></tr></thead>\n<tbody>\n%s\n</tbody></table></div>'
-             % (HEADLINE_HS, "\n".join(rows)))
-    lead = "%d named offshore locations %s, with the yearly mean significant wave height, the share of the year above %g m and the 100-year significant wave height at each." % (
-        len(rs), phrase, HEADLINE_HS)
+             '<th>%% of time above %g m</th><th>100-year H<sub>s</sub> (m)</th>%s</tr></thead>\n<tbody>\n%s\n</tbody></table></div>'
+             % (HEADLINE_HS, "<th>Spring tidal stream (kn)</th>" if any_cur else "", "\n".join(rows)))
+    lead = "The wave climate %s at a glance: %d named offshore locations, with the yearly mean significant wave height, the share of the year above %g m and the 100-year significant wave height at each." % (
+        phrase, len(rs), HEADLINE_HS)
     if xs:
         hi = max(xs, key=lambda r: r["xe"]["rv"]["hs100"])
         lo = min(xs, key=lambda r: r["xe"]["rv"]["hs100"])
@@ -1457,14 +1624,15 @@ def region_page(region, rs, mf, base_url, date, cta_html, cta_url):
         "<h1>%s</h1>" % esc(title),
         '<p class="tm-lead">%s</p>' % esc(lead),
         table,
-        '<p class="tm-basis">Nearest grid cell to each named position, %s. Return values are statistics from the hindcast, not design values; see <a href="../learn/100-year-wave.html">what a 100-year wave means</a>. Any other point: the <a href="../index.html">explorer</a>.</p>' % esc(mf.get("period")),
+        '<p class="tm-basis">Nearest grid cell to each named position, %s. Return values are statistics from the hindcast and are not design values. See <a href="../learn/100-year-wave.html">what a 100-year wave means</a> and <a href="../learn/wave-climate-metocean-data.html">where wave climate data comes from</a>. Any other point: the <a href="../index.html">explorer</a>.</p>' % esc(mf.get("period")),
         '<section class="tm-cta">\n%s\n</section>' % cta_tagged(cta_html, cta_url, "region_cta"),
         footer_html(mf),
     ])
     return page_shell(title, description, canonical, jsonld, body)
 
 
-LEARN_SLUGS = ["significant-wave-height", "100-year-wave", "wave-period-tp-tz", "weather-windows"]
+LEARN_SLUGS = ["significant-wave-height", "100-year-wave", "wave-period-tp-tz", "weather-windows", "wave-climate-metocean-data",
+               "tidal-streams-currents"]
 
 
 def learn_pages(results, mf, base_url, date, cta_html, cta_url):
@@ -1518,7 +1686,7 @@ def learn_pages(results, mf, base_url, date, cta_html, cta_url):
           "<h2>Individual waves are bigger</h2>",
           P("H<sub>s</sub> describes a sea state, typically a 3 hour period. The waves within it vary a lot: the single highest wave in a storm is commonly taken as about 1.9 times H<sub>s</sub> (DNV-RP-C205 3.7.3.5 uses this for the 100-year wave). A sea state of H<sub>s</sub> 4 m can carry individual waves of 7 m or more."),
           "<h2>Reading how often it is exceeded</h2>",
-          P("The explorer counts every 3 hourly record in the months you pick and tells you the share with H<sub>s</sub> at or above your limit." + ex1 + " A limit that is exceeded 10% of the time is exceeded about 3 days a month, though those days come in runs, not spread evenly; the weather window figures account for that."),
+          P("The explorer counts every 3 hourly record in the months you pick and tells you the share with H<sub>s</sub> at or above your limit." + ex1 + " A limit that is exceeded 10% of the time is exceeded about 3 days a month, but those days come in runs rather than spread evenly. The weather window figures allow for that."),
           P("Data: %s, %s." % (esc(src), esc(mf.get("period"))))])
     # 2. 100-year wave
     ex2 = ""
@@ -1528,7 +1696,7 @@ def learn_pages(results, mf, base_url, date, cta_html, cta_url):
                   (", and the biggest sea state in the record was %.1f m on %s" % (ex["xe"]["big"], ex["xe"]["when"])) if ex["xe"].get("when") else ""))
     page("100-year-wave", LEARN_TITLES["100-year-wave"],
          "What a 100-year wave height means, the chance it is exceeded during a project, and how return values are worked out from yearly maxima.",
-         [P("The 100-year significant wave height is the value exceeded on average once in 100 years: a 1% chance in any one year. It is not a wave that comes once a century on schedule.", "tm-lead"),
+         [P("The 100-year significant wave height is the value exceeded on average once in 100 years: a 1% chance in any one year. It can turn up two years running, or not at all in a century.", "tm-lead"),
           "<h2>The chance it happens during your project</h2>",
           P("Over a 25 year design life the chance of meeting the 100-year sea state at least once is about 22% (1 minus 0.99 to the power 25). Over 100 years it is about 63%. Over a 3 month campaign it is well under 1%, which is why short operations use seasonal statistics instead."),
           "<h2>How we work it out</h2>",
@@ -1553,11 +1721,69 @@ def learn_pages(results, mf, base_url, date, cta_html, cta_url):
         ex4 = " At %s a typical month fits about %d separate %d hour periods with H<sub>s</sub> below %g m." % (exl, js_round(w["avg"]), WINDOW_HOURS, WINDOW_HS)
     page("weather-windows", LEARN_TITLES["weather-windows"],
          "What a weather window is, how many working periods below a wave height limit fit in a month, and how to use that for planning offshore work.",
-         [P("A weather window is a stretch of time long enough to do a job with the sea below your limit. What matters is not just how often the sea is calm but how long the calm lasts: ten separate 2 hour lulls are no use for a 24 hour lift.", "tm-lead"),
+         [P("A weather window is a stretch of time long enough to do a job with the sea below your limit. How long the calm lasts matters as much as how often it comes. Ten separate 2 hour lulls are no use for a 24 hour lift.", "tm-lead"),
           "<h2>How the explorer counts them</h2>",
-          P("Pick a duration and a wave height limit. The explorer counts how many separate, non-overlapping periods of that length fit into a typical month with H<sub>s</sub> below the limit, so a three day calm counts as three 24 hour periods." + ex4 + " It is estimated from how long calm spells usually last; checked against exact counts it was usually within one period a month."),
+          P("Pick a duration and a wave height limit. The explorer counts how many separate, non-overlapping periods of that length fit into a typical month with H<sub>s</sub> below the limit, so a three day calm counts as three 24 hour periods." + ex4 + " It is estimated from how long calm spells usually last. Checked against exact counts, it was usually within one period a month."),
           "<h2>Using it</h2>",
-          P("Compare months to pick a season, then allow for transit, standby and the time it takes the sea to settle after a storm. Fine for planning; contract weather criteria and operability studies need a dedicated analysis.")])
+          P("Compare months to pick a season, then allow for transit, standby and the time it takes the sea to settle after a storm. That is fine for planning. Contract weather criteria and operability studies need their own analysis.")])
+    # 5. wave climate and metocean data (the search people make before they know the tool)
+    ex5 = ""
+    if ex and ex.get("year_mean") is not None:
+        ex5 = (" For example, the %s page gives an average significant wave height of %.1f m over the year, with seas above %g m %s of the time."
+               % (exl, ex["year_mean"], HEADLINE_HS, esc(pct_words(ex["head"]))))
+    page("wave-climate-metocean-data", LEARN_TITLES["wave-climate-metocean-data"],
+         "What a wave climate is, where wave statistics and metocean data come from (buoys and hindcasts), and how to get wave height statistics for any offshore location free.",
+         [P("A wave climate is the long term picture of the sea at a place: how big the waves usually are, how that changes through the year, where they come from, and how big the rare storms get. It is built from wave statistics over many years, not from a forecast.", "tm-lead"),
+          "<h2>What a wave climate covers</h2>",
+          P("The usual set is the average significant wave height by month, the share of time it is above working limits (exceedance), wave period and direction, swell and wind sea, wind, weather windows and return values such as the 100-year wave height. Planning, tendering and vessel selection mostly need the monthly figures. Design needs the extremes."),
+          "<h2>Where the numbers come from</h2>",
+          P("<strong>Measured data</strong> comes from wave buoys and offshore platforms. It is the best record where it exists, but buoys are few, mostly near the coast, and often have gaps."),
+          P("<strong>Hindcasts</strong> rerun a wave model over past weather, giving a complete record every few hours on a grid that covers the oceans. ERA5 from ECMWF, through the Copernicus Climate Change Service, and WAVERYS, through the Copernicus Marine Service, are both global and free to download once you register. Many countries also publish their own regional hindcasts and buoy records. A hindcast is consistent and covers every point, but it smooths the peaks of the most intense storms."),
+          "<h2>Getting wave statistics without processing the data</h2>",
+          P("Raw hindcast files are large and need some coding to turn into statistics. Sea State Explorer has done that for you: click any point at sea and read wave height exceedance by month, average wave height, wave period and direction, swell, wind, weather windows and the 1 to 100-year wave heights, from %s, %s. There is a one page PDF summary for each point. Named offshore fields and passages have their own pages, grouped by region.%s" % (esc(src), esc(mf.get("period")), ex5)),
+          "<h2>Limits</h2>",
+          P("These are statistics for planning and tendering. Each figure comes from the nearest grid cell of the model, so it misses local effects close to the coast and in shallow water. Design and contract weather criteria need a project specific metocean study, prepared and checked by a specialist.")])
+    # 6. tidal streams and currents
+    strong = [q for q in results if ((q.get("cur") or {}).get("tide") or {}).get("spring") is not None]
+    strong.sort(key=lambda q: -q["cur"]["tide"]["spring"])
+    ex6 = ""
+    if strong:
+        q = strong[0]
+        t = q["cur"]["tide"]
+        ex6 = (" Of the locations on this site, the strongest tidal stream is at %s: about %s at the surface at springs."
+               % ('<a href="../locations/%s.html">%s</a>' % (esc(q["slug"]), esc(q["name"])), esc(spd(t["spring"] * 8 / 7))))
+    page("tidal-streams-currents", LEARN_TITLES["tidal-streams-currents"],
+         "Tidal streams and ocean currents explained for offshore work: springs and neaps, slack water, direction, how speed "
+         "changes with depth, background currents, and free tidal stream predictions for any offshore location.",
+         [P("The water at an offshore site moves for two main reasons. The tide pushes it back and forth, turning every six "
+            "or twelve hours. On top of that sits a background current driven by wind and the ocean's circulation, which "
+            "changes over days and seasons. Both matter for ROV and diving work, lifting, towing and station keeping.", "tm-lead"),
+          "<h2>Springs, neaps and slack water</h2>",
+          P("The tidal stream is strongest at springs, around new and full moon, and weakest at neaps, about a week later. "
+            "Where the tide is semidiurnal it peaks about every 6.2 hours; where it is diurnal, about every 12.4 hours. "
+            "Slack water is the short spell around each turn of the tide when the stream drops below a working limit. "
+            "In some places the stream rotates rather than reversing, so it never truly stops." + ex6),
+          "<h2>Direction</h2>",
+          P("In most shelf seas the stream runs back and forth along one line, for example NE and SW. Knowing that line "
+            "matters for vessel heading, cable and pipeline lay, and where a dropped object will travel."),
+          "<h2>How the speed changes with depth</h2>",
+          P("Tide models give the stream averaged over the water column. DNV-RP-C205 (4.1.4.1, with the 1/7 exponent of "
+            "4.1.4.3) takes the tidal current as a power law with depth, which puts the surface value at 8/7 of the "
+            "column average and makes it weaker towards the seabed. Wind-driven and circulation currents add on top "
+            "(4.1.3.3 sums them as vectors). The explorer's current panel works these out at the site's water depth."),
+          "<h2>Background currents</h2>",
+          P("The background current here comes from the GLORYS12 ocean reanalysis, which leaves out the tide. It is "
+            "shown month by month, typical and top 10% of the time, at the surface and at depth. Strong boundary currents "
+            "such as the Leeuwin, the East Australian Current or the Agulhas show up as months with high values."),
+          "<h2>Predictions for any date</h2>",
+          P("Click a point at sea in the <a href=\"../index.html\">explorer</a> and the tidal stream predictions panel shows "
+            "speed and direction through any day or fortnight, the times of slack water and peak flow, and the hours below "
+            "your current limit. The map can also be shaded by the spring tidal stream, so the strong spots stand out. "
+            "Predictions are worked out from six tidal constituents fitted to the Copernicus Marine global tide model."),
+          "<h2>Limits</h2>",
+          P("The tide model's grid is about 9 km, so narrow entrances, rips and channels a few kilometres wide are averaged "
+            "away; the explorer warns when one is nearby. These are statistics and predictions for planning. Navigation "
+            "and operations need official tidal stream data or a site-specific study, checked by a specialist.")])
     return pages
 
 
@@ -1566,6 +1792,8 @@ LEARN_TITLES = {
     "100-year-wave": "What is a 100-year wave height?",
     "wave-period-tp-tz": "Wave period: peak period Tp and zero-crossing period Tz",
     "weather-windows": "Weather windows for offshore work",
+    "wave-climate-metocean-data": "Wave climate and metocean data: where to get it free",
+    "tidal-streams-currents": "Tidal streams and ocean currents for offshore work",
 }
 
 
@@ -1608,7 +1836,7 @@ def llms_txt(results, mf, base_url, date, cta_url):
         "",
         "## The data behind it",
         "",
-        "- %s, %s, %s degree grid. Values are the nearest grid cell to the chosen point, never interpolated between cells; every result states the data point, the grid and its distance from the chosen point, and the PDF adds the sample count." % (src, mf.get("period"), mf["grid"]["res"]),
+        "- %s, %s, %s degree grid. Values are the nearest grid cell to the chosen point, never interpolated between cells. Every result states the data point, the grid and its distance from the chosen point, and the PDF adds the sample count." % (src, mf.get("period"), mf["grid"]["res"]),
         "- Attribution: %s" % (mf.get("attribution") or ""),
         "- %s" % DISCLAIMER,
         "",
@@ -1617,12 +1845,13 @@ def llms_txt(results, mf, base_url, date, cta_url):
         "- [Locations index](%slocations/index.html): %d named offshore working areas, each with a monthly table, the headline numbers in words and the data basis" % (base_url, len(results)),
         "- [How it works](%smethodology.html): where the numbers come from, how to read them, and the data credits" % base_url,
         "- Region pages under %sregions/: each region's locations compared, with the 100-year significant wave height" % base_url,
-        "- Guides: [significant wave height](%slearn/significant-wave-height.html), [100-year wave](%slearn/100-year-wave.html), [Tp and Tz](%slearn/wave-period-tp-tz.html), [weather windows](%slearn/weather-windows.html)" % (base_url, base_url, base_url, base_url),
-        "- [Explorer](%s): any other point at sea; the URL fragment #loc=<lat>,<lon> reproduces a result" % base_url,
+        "- Guides: [significant wave height](%slearn/significant-wave-height.html), [100-year wave](%slearn/100-year-wave.html), [Tp and Tz](%slearn/wave-period-tp-tz.html), [weather windows](%slearn/weather-windows.html), [wave climate and metocean data](%slearn/wave-climate-metocean-data.html), [tidal streams and currents](%slearn/tidal-streams-currents.html)" % (base_url, base_url, base_url, base_url, base_url, base_url),
+        "- Currents and tides: spring and neap tidal stream at the surface, its direction and slack water, background current by month, tidal stream predictions (speed, direction, slack and peak times) for any date at any offshore point, and a map shaded by spring tidal stream",
+        "- [Explorer](%s): any other point at sea. The URL fragment #loc=<lat>,<lon> reproduces a result; add &sh=tide to shade the map by spring tidal stream and &td=<yyyy-mm-dd>&tsp=<1|3|7|15> to set the tidal prediction date and span" % base_url,
         "",
         "## Not for scraping",
         "",
-        "- The tile files under /data/ are bulk inputs for the interactive map, excluded from crawling in robots.txt, and not for reuse. Automated bulk extraction is not permitted; the underlying open datasets are available from the original providers credited above.",
+        "- The tile files under /data/ are bulk inputs for the interactive map, excluded from crawling in robots.txt, and not for reuse. Automated bulk extraction is not permitted. The underlying open datasets are available from the original providers credited above.",
         "- Link to the location pages and the How it works page instead.",
         "",
         "## Contact",
@@ -1746,10 +1975,25 @@ def main():
         for xid, t in (b.get("xtiles") or {}).items():
             with io.open(os.path.join(tdir, xid + ".json"), "w", encoding="utf-8") as fh:
                 fh.write(json.dumps(t))
+        if b.get("cur_manifest") and b.get("ctiles"):
+            cdir = os.path.join(tdir, "cur")
+            os.makedirs(cdir)
+            cmf = dict(b["cur_manifest"])
+            cmf["tiles"] = sorted(b["ctiles"].keys())
+            with io.open(os.path.join(cdir, "manifest.json"), "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(cmf))
+            for cid, t in b["ctiles"].items():
+                with io.open(os.path.join(cdir, cid + ".json"), "w", encoding="utf-8") as fh:
+                    fh.write(json.dumps(t))
         print("bundle: %s, %d tiles, unpacked to %s" % (args.bundle, len(mf["tiles"]), tdir))
         store = TileStore(tdir)
     else:
         store = TileStore(data_dir)
+    global CUR
+    CUR = CurStore(os.path.join(store.data_dir, "cur"))
+    if not CUR.mf:
+        CUR = None
+    print("currents: %s" % ("on" if CUR else "off (no cur tiles: no current section)"))
     print("manifest: %s, %s, %s deg grid, snap %s km, %d tiles" % (
         store.mf.get("source_label"), store.mf.get("period"), store.mf["grid"]["res"], store.snap_km, len(store.mf["tiles"])))
     assets = load_assets(data_dir)

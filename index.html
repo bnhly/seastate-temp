@@ -21,7 +21,7 @@
 <meta name="twitter:description" content="Free historical sea state data for any offshore location: wave exceedance by month, wind, weather windows and extremes, with a one page PDF.">
 <meta name="twitter:image" content="https://seastate.thrustm.com/og-image.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2314304a'/%3E%3Cpath d='M4 20c3-4 6-4 8 0s6 4 8 0 6-4 8 0' stroke='%239ec5f4' stroke-width='2.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=aee1cc220f">
+<link rel="stylesheet" href="style.css?v=e854a4b3b2">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -54,9 +54,9 @@
 </script>
 </head>
 <body>
-<script>window.TM_BUILD="aee1cc220f";</script>
+<script>window.TM_BUILD="e854a4b3b2";</script>
 <script>window.TM_CONFIG_OVERRIDES=Object.assign(window.TM_CONFIG_OVERRIDES||{},{dataBase:"https://seastate-data.thrustm.com/data/"});</script>
-<script src="tmnav.js?v=aee1cc220f"></script>
+<script src="tmnav.js?v=e854a4b3b2"></script>
 <div id="tm-app">
 
   <header class="tm-header">
@@ -104,7 +104,8 @@
         <div class="tm-map-coords" id="tm-coords" hidden></div>
       </div>
       <div class="tm-layer-toggles">
-        <label><input type="checkbox" id="tm-shade" checked> Average wave height shading</label>
+        <label><input type="checkbox" id="tm-shade" checked> <span id="tm-shade-txt">Average wave height shading</span></label>
+        <label id="tm-shade-kind-lab" hidden>Shade by <select id="tm-shade-kind"><option value="wave">average wave height</option><option value="tide">tidal stream at springs</option></select></label>
         <label><input type="checkbox" id="tm-contours"> Depth contours</label>
         <label id="tm-assets-toggle" hidden><input type="checkbox" id="tm-assets" checked> Oil and gas assets</label>
         <label id="tm-cyctracks-label" hidden><input type="checkbox" id="tm-cyctracks"> Hurricane, typhoon and cyclone tracks</label>
@@ -166,6 +167,10 @@
         <div class="tm-control-group tm-units-group">
           <label class="tm-control-label" for="tm-spd-unit" title="Wind and current speeds. Kept in this browser.">Speed units</label>
           <select id="tm-spd-unit"></select>
+        </div>
+        <div class="tm-control-group tm-units-group">
+          <label class="tm-control-label" for="tm-len-unit" title="Wave heights. Water depths stay in metres. Kept in this browser.">Height units</label>
+          <select id="tm-len-unit"><option value="m">metres</option><option value="ft">feet</option></select>
         </div>
       </section>
       <div id="tm-side-results" class="tm-side-answer" hidden>
@@ -234,6 +239,13 @@
           <figure class="tm-fig" id="tm-cur-fig" hidden>
             <figcaption>Current and tide at this point</figcaption>
             <div id="tm-cur" class="tm-cur-lines"></div>
+          </figure>
+        </div>
+
+        <div class="tm-charts" id="tm-rowtsp" hidden>
+          <figure class="tm-fig tm-fig-full" id="tm-tsp-fig">
+            <figcaption>Tidal stream predictions</figcaption>
+            <div id="tm-tsp"></div>
           </figure>
         </div>
 
@@ -375,14 +387,14 @@
 
 <div class="tm-tip" id="tm-tip" hidden></div>
 
-<script src="hit.js?v=aee1cc220f"></script>
-<script src="coastline.js?v=aee1cc220f"></script>
-<script src="borders.js?v=aee1cc220f"></script>
-<script src="places.js?v=aee1cc220f"></script>
-<script src="data.js?v=aee1cc220f"></script>
-<script src="map.js?v=aee1cc220f"></script>
-<script src="chart.js?v=aee1cc220f"></script>
-<script src="report.js?v=aee1cc220f"></script>
-<script src="app.js?v=aee1cc220f"></script>
+<script src="hit.js?v=e854a4b3b2"></script>
+<script src="coastline.js?v=e854a4b3b2"></script>
+<script src="borders.js?v=e854a4b3b2"></script>
+<script src="places.js?v=e854a4b3b2"></script>
+<script src="data.js?v=e854a4b3b2"></script>
+<script src="map.js?v=e854a4b3b2"></script>
+<script src="chart.js?v=e854a4b3b2"></script>
+<script src="report.js?v=e854a4b3b2"></script>
+<script src="app.js?v=e854a4b3b2"></script>
 </body>
 </html>

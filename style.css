@@ -261,6 +261,7 @@ html, body {
   display: block; height: 8px; border-radius: 4px;
   background: linear-gradient(90deg, #cde2fb, #9ec5f4, #6da7ec, #3987e5, #256abf, #184f95, #0d366b);
 }
+.tm-lg-bar.tm-lg-tide { background: linear-gradient(90deg, #f3f0c8, #f6d27a, #f4a64a, #e6713a, #c94337, #9c2a5a, #5e1f73); }
 .tm-lg-scale { display: flex; justify-content: space-between; color: var(--muted); }
 .tm-lg-row { display: flex; align-items: center; gap: 7px; color: var(--ink-2); }
 .tm-lg-line { width: 20px; border-top-style: solid; border-top-color: #3a546e; }
@@ -328,6 +329,13 @@ html, body {
 .tm-cur-mwrap { overflow-x: auto; }
 .tm-cur-tbl.tm-cur-month th, .tm-cur-tbl.tm-cur-month td { text-align: center !important; padding: 3px 4px; min-width: 2.4em; }
 .tm-cur-month .tm-on { background: var(--accent-soft, #e6eef7); font-weight: 600; }
+.tm-tsp-ctl { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 13.5px; margin: 4px 0 8px; }
+.tm-tsp-ctl input, .tm-tsp-ctl select { padding: 4px 6px; border: 1px solid var(--baseline); border-radius: 6px; font-size: 13.5px; background: var(--surface); color: var(--ink); }
+.tm-tsp-ctl input[type=number] { width: 64px; }
+.tm-tsp-chart svg { width: 100%; height: auto; display: block; }
+.tm-tsp-sum p { margin: 8px 0; font-size: 14px; }
+.tm-tsp-tbl { max-width: 640px; }
+.tm-tsp-note { margin-top: 8px; }
 .tm-units-group select {
   padding: 6px 9px;
   border: 1px solid var(--baseline);

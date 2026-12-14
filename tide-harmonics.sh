@@ -1,6 +1,7 @@
 #!/bin/bash
 # tide-harmonics.sh - tidal stream predictions for the site (14 Dec 26).
-# Reads the tide fit kept from the currents build (cur_checkpoint.zip, or
+# Makes the spring tidal stream map layer from the currents tiles, then
+# reads the tide fit kept from the currents build (cur_checkpoint.zip, or
 # the tide_accum.npz inside it) and writes webdata/data/curh, which the
 # page uses to predict the tidal stream for any date. Nothing else changes;
 # a later rebuild.sh carries the folder across.
@@ -22,11 +23,29 @@ PY=$BASE/venv/bin/python
 [ -x "$PY" ] || PY=python3
 mkdir -p "$CK"
 
+free_gb=$(df -BG --output=avail "$BASE" | tail -1 | tr -dc 0-9)
+[ "${free_gb:-0}" -ge 2 ] || { echo "Only ${free_gb} GB free; this needs about 1. Tell Claude."; exit 1; }
+
+cd "$CK" || exit 1
+for f in build_currents_cmems.py build_tide_harmonics.py; do
+  curl -fsS -o "$f" "$RAW/$f" || { echo "FAILED to fetch $f"; exit 1; }
+done
+"$PY" build_tide_harmonics.py --selftest > selftest.log 2>&1 || { tail -5 selftest.log; echo "SELF TEST FAILED, nothing changed. Tell Claude."; exit 1; }
+echo "self test passed"
+
+# 1. the map layer: spring tidal stream, from the currents tiles already here
+if [ -f "$WEB/data/cur/manifest.json" ]; then
+  "$PY" build_tide_harmonics.py --tmax-from "$WEB/data/cur" --out "$WEB/data/curh" || { echo "FAILED making the map layer. Tell Claude."; exit 1; }
+else
+  echo "no currents tiles in webdata/data/cur: map layer skipped"
+fi
+
+# 2. the predictions: the tide fit kept from the currents build
 NPZ=$(find /root -maxdepth 4 -name tide_accum.npz -size +10M 2>/dev/null | head -1)
 if [ -z "$NPZ" ]; then
   ZIP=$(find /root -maxdepth 4 -name 'cur_checkpoint*.zip' 2>/dev/null | head -1)
   if [ -z "$ZIP" ]; then
-    echo "NOT FOUND: no cur_checkpoint.zip or tide_accum.npz under /root."
+    echo "MAP LAYER DONE. PREDICTIONS NOT DONE: no cur_checkpoint.zip or tide_accum.npz under /root."
     echo "Copy cur_checkpoint.zip onto this server (into /root), then run this again."
     exit 1
   fi
@@ -36,17 +55,8 @@ if [ -z "$NPZ" ]; then
   NPZ=$CK/tide_accum.npz
 fi
 echo "fit: $NPZ ($(du -h "$NPZ" | cut -f1))"
-free_gb=$(df -BG --output=avail "$BASE" | tail -1 | tr -dc 0-9)
-[ "${free_gb:-0}" -ge 2 ] || { echo "Only ${free_gb} GB free; this needs about 1. Tell Claude."; exit 1; }
 avail_mb=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
 echo "memory available: ${avail_mb} MB (needs about 3000)"
-
-cd "$CK" || exit 1
-for f in build_currents_cmems.py build_tide_harmonics.py; do
-  curl -fsS -o "$f" "$RAW/$f" || { echo "FAILED to fetch $f"; exit 1; }
-done
-"$PY" build_tide_harmonics.py --selftest > selftest.log 2>&1 || { tail -5 selftest.log; echo "SELF TEST FAILED, nothing changed. Tell Claude."; exit 1; }
-echo "self test passed"
 "$PY" build_tide_harmonics.py --ck "$NPZ" --out "$WEB/data/curh" || { echo "FAILED, the site is unchanged. Tell Claude."; exit 1; }
 n=$(ls "$WEB/data/curh" | grep -c '\.bin$')
-echo "DONE: $n tiles in webdata/data/curh, $(du -sh "$WEB/data/curh" | cut -f1). Reload the site and click a sea point to see the predictions."
+echo "DONE: map layer and $((n - 1)) prediction tiles in webdata/data/curh, $(du -sh "$WEB/data/curh" | cut -f1). Reload the site."

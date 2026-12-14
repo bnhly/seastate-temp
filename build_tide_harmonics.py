@@ -112,10 +112,57 @@ def emit(ck, out):
     }
     with open(os.path.join(tmp, "manifest.json"), "w") as fh:
         json.dump(manifest, fh, separators=(",", ":"))
+    for keep in ("tmax.bin", "tmax.json"):
+        if os.path.exists(os.path.join(out, keep)):
+            shutil.copy2(os.path.join(out, keep), os.path.join(tmp, keep))
     shutil.rmtree(out, ignore_errors=True)
     os.replace(tmp, out)
     size = sum(os.path.getsize(os.path.join(out, f)) for f in os.listdir(out))
     print("wrote %d tiles, %d ocean cells, %.0f MB to %s" % (len(tiles), ncell, size / 1e6, out))
+
+
+# ---------------------------------------------------------------- map overlay
+
+TMAX_RES = 1.0 / 6.0   # degrees per texel; the 1/12 degree cells are max-pooled into it
+TMAX_STEP = 0.02       # m/s per stored unit (uint8, 255 = no data, so up to 5.08 m/s)
+
+
+def build_tmax(cur_dir, out_dir):
+    """Spring tidal stream at the surface on a global grid, for the map's
+    colour shading. Read from the currents tiles the site already serves
+    (cur/c_*.json, field ts = spring peak of the depth mean, cm/s) and taken
+    to the surface the way the page does (8/7). Each texel keeps the
+    STRONGEST cell inside it, so a narrow strait still shows."""
+    nlat, nlon = int(round(180 / TMAX_RES)), int(round(360 / TMAX_RES))
+    grid = np.full((nlat, nlon), -1.0, dtype=np.float32)
+    n = 0
+    for f in sorted(os.listdir(cur_dir)):
+        if not (f.startswith("c_") and f.endswith(".json")):
+            continue
+        t = json.load(open(os.path.join(cur_dir, f)))
+        if "ts" not in t:
+            continue
+        la = np.asarray(t["lat"], dtype=np.float64)
+        lo = np.asarray(t["lon"], dtype=np.float64)
+        ts = np.asarray(t["ts"], dtype=np.float64)
+        ok = ts >= 0
+        if not ok.any():
+            continue
+        r = np.clip(((la[ok] + 90) / TMAX_RES).astype(int), 0, nlat - 1)
+        c = np.clip(((lo[ok] + 180) / TMAX_RES).astype(int), 0, nlon - 1)
+        np.maximum.at(grid, (r, c), (ts[ok] / 100.0 * 8.0 / 7.0).astype(np.float32))
+        n += int(ok.sum())
+    if not n:
+        raise SystemExit("no tidal stream cells in %s" % cur_dir)
+    out = np.where(grid < 0, 255, np.clip(np.rint(grid / TMAX_STEP), 0, 254)).astype(np.uint8)
+    os.makedirs(out_dir, exist_ok=True)
+    out.tofile(os.path.join(out_dir, "tmax.bin"))
+    with open(os.path.join(out_dir, "tmax.json"), "w") as fh:
+        json.dump({"format": 1, "res": TMAX_RES, "nlat": nlat, "nlon": nlon, "lat0": -90.0, "lon0": -180.0,
+                   "rows": "south to north", "step": TMAX_STEP, "nodata": 255,
+                   "what": "spring tidal stream at the surface (8/7 of the depth-mean spring peak), m/s, "
+                           "strongest 1/12 degree cell in each texel"}, fh)
+    print("tidal stream map: %d cells into %d x %d texels (%.1f MB)" % (n, nlat, nlon, out.nbytes / 1e6))
 
 
 # ---------------------------------------------------------------- reference predictor
@@ -206,6 +253,16 @@ def selftest():
             worst = max(worst, err)
         print("  %4.1f years after the fit window: worst error so far %.3f m/s" % (years, worst))
     assert worst < 0.03, "prediction error %.3f m/s" % worst
+    cd = "/tmp/tide_tmax_selftest"
+    shutil.rmtree(cd, ignore_errors=True)
+    os.makedirs(cd)
+    json.dump({"lat": [-39.5, -39.45, 10.0], "lon": [146.0, 146.02, 0.0], "ts": [70, 100, -1]},
+              open(os.path.join(cd, "c_-40_145.json"), "w"))
+    build_tmax(cd, cd)
+    g = np.fromfile(os.path.join(cd, "tmax.bin"), dtype=np.uint8).reshape(int(180 * 6), int(360 * 6))
+    r, c = int((-39.5 + 90) * 6), int((146.0 + 180) * 6)
+    assert abs(g[r, c] * TMAX_STEP - 1.0 * 8 / 7) < 0.02, g[r, c]
+    assert g[int(100 * 6), int(180 * 6)] == 255
     print("tide harmonics self test PASSED (worst %.3f m/s against a 1.2 m/s stream)" % worst)
 
 
@@ -214,9 +271,13 @@ def main():
     ap.add_argument("--ck", help="tide_accum.npz from the currents build")
     ap.add_argument("--out", help="output folder, e.g. webdata/data/curh")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--tmax-from", help="cur tile folder: write the map overlay (tmax.bin) into --out")
     a = ap.parse_args()
     if a.selftest:
         selftest()
+        return
+    if a.tmax_from and a.out and not a.ck:
+        build_tmax(a.tmax_from, a.out)
         return
     if not (a.ck and a.out):
         ap.print_help()

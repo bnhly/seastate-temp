@@ -91,6 +91,10 @@ TILE = re.compile(r"^/data/t_(-?\d+)_(-?\d+)\.json")
 LOCAL = ("127.0.0.1", "::1")
 SITE = "seastate.thrustm.com"
 EVENTS = ("pv", "place", "pdf", "share", "cta", "li", "fb")
+# Crawlers that run the page's scripts (Meta's meta-webindexer sent about 250
+# "visits" a night in Dec 26) are not visitors (14 Dec 26).
+BOT_UA = re.compile(r"bot|crawl|spider|slurp|indexer|externalagent|facebookexternalhit|headless|preview|"
+                    r"lighthouse|pagespeed|python-|curl/|wget/", re.I)
 SALT_FILE = BASE + "/stats_salt"
 
 # named places for the region labels (from the location pages list)
@@ -258,7 +262,7 @@ def place_label(cell):
         if best is None or d < best[0]:
             best = (d, name, reg)
     if best and best[0] <= 150:
-        return "near %s, %s (%s)" % (best[1], best[2], pos)
+        return "near %s, %s" % (best[1], best[2])
     if best and best[0] <= 600:
         return "%s (%s)" % (best[2], pos)
     return pos
@@ -331,6 +335,8 @@ def parse(today):
                     if q.get("t") == "1":
                         h["team"] += 1
                         h["team_v"].add(v)
+                        continue
+                    if BOT_UA.search(ua or ""):
                         continue
                     h["v"].add(v)
                     ev = h["ev"].setdefault(e, {"n": 0, "v": set()})

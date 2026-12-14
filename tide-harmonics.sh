@@ -45,14 +45,18 @@ NPZ=$(find /root -maxdepth 4 -name tide_accum.npz -size +10M 2>/dev/null | head 
 if [ -z "$NPZ" ]; then
   ZIP=$(find /root -maxdepth 4 -name 'cur_checkpoint*.zip' 2>/dev/null | head -1)
   if [ -z "$ZIP" ]; then
-    echo "MAP LAYER DONE. PREDICTIONS NOT DONE: no cur_checkpoint.zip or tide_accum.npz under /root."
-    echo "Copy cur_checkpoint.zip onto this server (into /root), then run this again."
-    exit 1
+    echo "downloading cur_checkpoint.zip from the GitHub release (about 1.1 GB)..."
+    ZIP=$CK/cur_checkpoint.zip
+    curl -fsSL -o "$ZIP.part" "https://github.com/bnhly/seastate-temp/releases/download/tidefit/cur_checkpoint.zip" \
+      && mv "$ZIP.part" "$ZIP" \
+      || { rm -f "$ZIP.part"; echo "MAP LAYER DONE. PREDICTIONS NOT DONE: could not download the tide fit. Tell Claude."; exit 1; }
+    echo "$(sha256sum "$ZIP" | cut -c1-20) checksum start (expect 9d12493c5fa59d4daf6d)"
   fi
   echo "unpacking tide_accum.npz from $ZIP ..."
   "$PY" -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); n=[x for x in z.namelist() if x.endswith('tide_accum.npz')]; assert n, 'no tide_accum.npz in the zip'; open(sys.argv[2],'wb').write(z.read(n[0]))" \
     "$ZIP" "$CK/tide_accum.npz" || { echo "FAILED to unpack"; exit 1; }
   NPZ=$CK/tide_accum.npz
+  rm -f "$CK/cur_checkpoint.zip"
 fi
 echo "fit: $NPZ ($(du -h "$NPZ" | cut -f1))"
 avail_mb=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)

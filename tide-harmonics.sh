@@ -62,5 +62,5 @@ echo "fit: $NPZ ($(du -h "$NPZ" | cut -f1))"
 avail_mb=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
 echo "memory available: ${avail_mb} MB (needs about 3000)"
 "$PY" build_tide_harmonics.py --ck "$NPZ" --out "$WEB/data/curh" || { echo "FAILED, the site is unchanged. Tell Claude."; exit 1; }
-n=$(ls "$WEB/data/curh" | grep -c '\.bin$')
-echo "DONE: map layer and $((n - 1)) prediction tiles in webdata/data/curh, $(du -sh "$WEB/data/curh" | cut -f1). Reload the site."
+n=$(ls "$WEB/data/curh" | grep -c '^h_.*\.bin$')
+echo "DONE: map layer and $n prediction tiles in webdata/data/curh, $(du -sh "$WEB/data/curh" | cut -f1). Reload the site."

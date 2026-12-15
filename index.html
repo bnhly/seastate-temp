@@ -21,7 +21,7 @@
 <meta name="twitter:description" content="Free historical sea state data for any offshore location: wave exceedance by month, wind, weather windows and extremes, with a one page PDF.">
 <meta name="twitter:image" content="https://seastate.thrustm.com/og-image.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2314304a'/%3E%3Cpath d='M4 20c3-4 6-4 8 0s6 4 8 0 6-4 8 0' stroke='%239ec5f4' stroke-width='2.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=c8c86bfc64">
+<link rel="stylesheet" href="style.css?v=aa95e5ca3b">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -54,9 +54,9 @@
 </script>
 </head>
 <body>
-<script>window.TM_BUILD="c8c86bfc64";</script>
+<script>window.TM_BUILD="aa95e5ca3b";</script>
 <script>window.TM_CONFIG_OVERRIDES=Object.assign(window.TM_CONFIG_OVERRIDES||{},{dataBase:"https://seastate-data.thrustm.com/data/"});</script>
-<script src="tmnav.js?v=c8c86bfc64"></script>
+<script src="tmnav.js?v=aa95e5ca3b"></script>
 <div id="tm-app">
 
   <header class="tm-header">
@@ -105,10 +105,29 @@
       </div>
       <div class="tm-layer-toggles">
         <label><input type="checkbox" id="tm-shade" checked> <span id="tm-shade-txt">Average wave height shading</span></label>
-        <label id="tm-shade-kind-lab" hidden>Shade by <select id="tm-shade-kind"><option value="wave">average wave height</option><option value="tide">tidal stream at springs</option></select></label>
+        <label id="tm-shade-kind-lab" hidden>Shade by <select id="tm-shade-kind"><option value="wave">average wave height</option><option value="tide" hidden disabled>tidal stream at springs</option><option value="seabed" hidden disabled>seabed depth and relief</option><option value="mld" hidden disabled>mixed layer depth (thermocline top)</option></select></label>
         <label><input type="checkbox" id="tm-contours"> Depth contours</label>
         <label id="tm-assets-toggle" hidden><input type="checkbox" id="tm-assets" checked> Oil and gas assets</label>
         <label id="tm-cyctracks-label" hidden><input type="checkbox" id="tm-cyctracks"> Hurricane, typhoon and cyclone tracks</label>
+      </div>
+      <div class="tm-track-ctl tm-sb-ctl" id="tm-sb-ctl" hidden>
+        <label>Show <select id="tm-sb-style"><option value="relief">depth with relief</option><option value="slope">seabed slope</option></select></label>
+        <label><input type="checkbox" id="tm-sb-cont" checked> contours</label>
+        <label><input type="checkbox" id="tm-sb-band"> highlight depths from
+          <input id="tm-sb-bmin" type="number" min="0" step="10" value="0" inputmode="numeric"> to
+          <input id="tm-sb-bmax" type="number" min="0" step="10" value="600" inputmode="numeric"> m</label>
+        <span id="tm-sb-read" class="tm-sb-read"></span>
+      </div>
+      <div class="tm-prof" id="tm-prof" hidden>
+        <div class="tm-prof-head">
+          <b id="tm-prof-title">Depth profile</b>
+          <label id="tm-prof-curt-lab" hidden><input type="checkbox" id="tm-prof-curt"> water temperature in
+            <select id="tm-prof-m" aria-label="Month for the water temperature"></select></label>
+          <button type="button" id="tm-prof-x" class="tm-prof-x" aria-label="Close the depth profile">Close</button>
+        </div>
+        <div class="tm-prof-cvw"><canvas id="tm-prof-cv"></canvas><div class="tm-prof-tip" id="tm-prof-tip" hidden></div></div>
+        <div id="tm-prof-read" class="tm-prof-read"></div>
+        <p class="tm-fig-note" id="tm-prof-note"></p>
       </div>
       <div class="tm-track-ctl" id="tm-ct-ctl" hidden>
         <span class="tm-f-label">Show storms:</span>
@@ -250,6 +269,21 @@
           </figure>
         </div>
 
+        <div class="tm-charts" id="tm-roww" hidden>
+          <figure class="tm-fig tm-fig-full" id="tm-wc-fig">
+            <figcaption>Water column: temperature, sound speed and density</figcaption>
+            <div class="tm-win-controls"><span>Month</span>
+              <select id="tm-wc-m" aria-label="Month shown in the profile"></select>
+              <span>Through the year:</span>
+              <select id="tm-wc-k" aria-label="Value shown through the year">
+                <option value="t">temperature</option><option value="c">sound speed</option><option value="sg">density</option></select>
+            </div>
+            <div class="tm-wc-wrap" id="tm-wc-wrap"><canvas id="tm-wc-prof"></canvas><canvas id="tm-wc-mon"></canvas></div>
+            <dl class="tm-wc-keys" id="tm-wc-keys"></dl>
+            <p class="tm-fig-note" id="tm-wc-note"></p>
+          </figure>
+        </div>
+
         <div class="tm-charts" id="tm-rowj" hidden>
           <figure class="tm-fig tm-fig-full">
             <figcaption id="tm-scatter-title">Wave height against peak period</figcaption>
@@ -388,14 +422,15 @@
 
 <div class="tm-tip" id="tm-tip" hidden></div>
 
-<script src="hit.js?v=c8c86bfc64"></script>
-<script src="coastline.js?v=c8c86bfc64"></script>
-<script src="borders.js?v=c8c86bfc64"></script>
-<script src="places.js?v=c8c86bfc64"></script>
-<script src="data.js?v=c8c86bfc64"></script>
-<script src="map.js?v=c8c86bfc64"></script>
-<script src="chart.js?v=c8c86bfc64"></script>
-<script src="report.js?v=c8c86bfc64"></script>
-<script src="app.js?v=c8c86bfc64"></script>
+<script src="hit.js?v=aa95e5ca3b"></script>
+<script src="coastline.js?v=aa95e5ca3b"></script>
+<script src="borders.js?v=aa95e5ca3b"></script>
+<script src="places.js?v=aa95e5ca3b"></script>
+<script src="data.js?v=aa95e5ca3b"></script>
+<script src="map.js?v=aa95e5ca3b"></script>
+<script src="seabed.js?v=aa95e5ca3b"></script>
+<script src="chart.js?v=aa95e5ca3b"></script>
+<script src="report.js?v=aa95e5ca3b"></script>
+<script src="app.js?v=aa95e5ca3b"></script>
 </body>
 </html>

@@ -360,7 +360,10 @@ def parse(today):
                 elif status == "429":
                     d["limited"] += 1
                 elif status in ("200", "304"):
-                    d["files"].setdefault(ip, set()).add(path_only)
+                    # seabed map tiles: one view fetches dozens, so a person
+                    # browsing the seabed is not a scraper (15 Dec 26)
+                    if not path_only.startswith("/data/bathy/"):
+                        d["files"].setdefault(ip, set()).add(path_only)
                     d["ua"][ip] = ua
                     t = TILE.match(path_only)
                     if t:

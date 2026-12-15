@@ -78,7 +78,8 @@ def mld(t, s, depths, ref_idx=2, dthr=0.03):
         if hit.any():
             d0, d1 = depths[k - 1], depths[k]
             s0 = sg[k - 1]
-            frac = np.where(np.abs(sg[k] - s0) > 1e-9, (target - s0) / (sg[k] - s0), 0.0)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                frac = np.where(np.abs(sg[k] - s0) > 1e-9, (target - s0) / (sg[k] - s0), 0.0)
             out = np.where(hit, d0 + np.clip(frac, 0, 1) * (d1 - d0), out)
             done = done | hit
     out = np.where(np.isnan(out) & ~np.isnan(ref), last, out)

@@ -168,8 +168,9 @@ def build(read_band, nlat_src, out, lat0=-90.0, lon0=-180.0):
             gc = vf.reshape(-1, gk, vf.shape[1] // gk, gk).sum(axis=(1, 3))
             gr0 = b * BAND * GLOBAL_PER_DEG
             gc0 = cb * BAND * GLOBAL_PER_DEG
-            gsum[gr0:gr0 + gs.shape[0], gc0:gc0 + gs.shape[1]] = gs
-            gcnt[gr0:gr0 + gs.shape[0], gc0:gc0 + gs.shape[1]] = gc
+            nr = min(gs.shape[0], gsum.shape[0] - gr0)        # the last band runs past the pole: padding only
+            gsum[gr0:gr0 + nr, gc0:gc0 + gs.shape[1]] = gs[:nr]
+            gcnt[gr0:gr0 + nr, gc0:gc0 + gs.shape[1]] = gc[:nr]
             if not valid.any() or filled[valid].min() >= 0:
                 continue
             blon = lon0 + cb * BAND
